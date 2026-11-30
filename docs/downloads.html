@@ -39,14 +39,14 @@
     <div class="meta">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
         <span class="tag">Latest</span>
-        <strong style="font-size:20px;letter-spacing:-.02em">Veo 2.7.0</strong>
-        <time class="faint" datetime="2026-11-28">· 28 Nov 2026</time>
+        <strong style="font-size:20px;letter-spacing:-.02em">Veo 2.8.0</strong>
+        <time class="faint" datetime="2026-11-29">· 29 Nov 2026</time>
       </div>
-      <p class="muted" style="margin-bottom:18px;font-size:14.5px">Updated composer, inspector tabs, terminal workspace, and provider settings. macOS 14 or later.</p>
+      <p class="muted" style="margin-bottom:18px;font-size:14.5px">Run an iOS simulator in the utility panel, with fixes for chat, Terminal, and Settings. macOS 14 or later.</p>
       <div class="download-actions">
-        <a class="btn btn-primary" href="https://github.com/itsasheruwu/Veo/releases/download/v2.7.0/Veo-2.7.0-macOS-universal.dmg">Download DMG</a>
-        <a class="btn btn-ghost" href="https://github.com/itsasheruwu/Veo/releases/download/v2.7.0/Veo-2.7.0-macOS-universal.pkg">Installer PKG</a>
-        <a class="btn btn-ghost" href="changelog.html#v2-7-0">Release notes</a>
+        <a class="btn btn-primary" href="https://github.com/itsasheruwu/Veo/releases/download/v2.8.0/Veo-2.8.0-macOS-universal.dmg">Download DMG</a>
+        <a class="btn btn-ghost" href="https://github.com/itsasheruwu/Veo/releases/download/v2.8.0/Veo-2.8.0-macOS-universal.pkg">Installer PKG</a>
+        <a class="btn btn-ghost" href="changelog.html#v2-8-0">Release notes</a>
       </div>
     </div>
   </div>
@@ -59,7 +59,7 @@
       <ul class="bullets">
         <li>macOS 14 or later.</li>
         <li>A locally installed and authenticated <a href="https://github.com/openai/codex" style="color:var(--accent)">Codex CLI</a>. Veo runs it for you; it does not ship one.</li>
-        <li>Xcode 16 or later, only if you build from source.</li>
+        <li>Xcode 16 or later to build from source. To use the Simulator tab, install Xcode and an iOS simulator runtime.</li>
       </ul>
     </div>
     <div class="card">
@@ -94,10 +94,12 @@
   <div class="wrap">
     <div class="section-label">Verify</div>
     <h2>Checksums</h2>
-    <p class="lede mt-32">On a Mac, run <code>shasum -a 256 ~/Downloads/Veo-2.7.0-macOS-universal.dmg</code>. On Windows, run <code>Get-FileHash</code> in PowerShell with the path to the downloaded installer or ZIP. Compare the result with the matching digest below.</p>
+    <p class="lede mt-32">On a Mac, run <code>shasum -a 256 ~/Downloads/Veo-2.8.0-macOS-universal.dmg</code>. On Windows, run <code>Get-FileHash</code> in PowerShell with the path to the downloaded installer or ZIP. Compare the result with the matching digest below.</p>
     <table class="table download-table mt-32">
       <thead><tr><th scope="col">File</th><th scope="col">SHA-256</th></tr></thead>
       <tbody>
+        <tr><td>Veo 2.8.0 · Mac DMG</td><td class="hash">17427c6a114afc517e67ee08a397c3caee419e6a47e5e598b73d0d981f3d737d</td></tr>
+        <tr><td>Veo 2.8.0 · Mac PKG</td><td class="hash">56ab5fc0d83f2d401fff1d06368084c5eb808e48a06e83a40a70f1827d7abee0</td></tr>
         <tr><td>Veo 2.7.0 · Mac DMG</td><td class="hash">1a41dfe47aa57d1256e4dc504b8420557c91fdb0063910862ada326595d97e3f</td></tr>
         <tr><td>Veo 2.7.0 · Mac PKG</td><td class="hash">6a07def810925de4b73bb3e794917111240c5884061e6c17ed8f9829bccc6d80</td></tr>
         <tr><td>Veo 2.7.0 Beta 1 · Windows x64 ZIP</td><td class="hash">d18bc77a3f7e920b122e7adf986c3d533cd4bc3ac8c3f3f19bc979cd9c665676</td></tr>

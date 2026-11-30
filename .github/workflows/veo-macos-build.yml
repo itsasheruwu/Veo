@@ -18,6 +18,11 @@ on:
       - "Veo/**"
       - "script/**"
   workflow_dispatch:
+    inputs:
+      package:
+        description: Build the universal macOS release installers
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,6 +33,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !inputs.package }}
     name: Build Veo
     runs-on: macos-15
     timeout-minutes: 30
@@ -50,3 +56,31 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/veo-derived" \
             build \
             CODE_SIGNING_ALLOWED=NO
+
+  package:
+    if: ${{ inputs.package }}
+    name: Package Veo
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build and verify universal installers
+        run: |
+          VEO_RELEASE_DERIVED_DATA="$RUNNER_TEMP/veo-release-derived" \
+          VEO_RELEASE_OUTPUT_DIR="$RUNNER_TEMP/veo-release-assets" \
+            ./script/package_release.sh
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: veo-macos-universal
+          path: |
+            ${{ runner.temp }}/veo-release-assets/*.dmg
+            ${{ runner.temp }}/veo-release-assets/*.pkg
+          if-no-files-found: error
+          compression-level: 0

@@ -10,8 +10,6 @@ struct DesktopSettingsSidebarView: View {
     @Environment(\.veoAccent) private var veoAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var navigation: DesktopNavigationState
-    @AppStorage(DesktopAppearancePreferences.leftSidebarMaterialKey) private var sidebarMaterialRaw =
-        DesktopSidebarMaterial.solid.rawValue
     @State private var isBackHovered = false
     @State private var backChevronOffset: CGFloat = 0
 
@@ -65,7 +63,6 @@ struct DesktopSettingsSidebarView: View {
             .help("Back to workspace")
             .accessibilityLabel("Back to workspace")
         }
-        .desktopSidebarChrome(DesktopSidebarMaterial(rawValue: sidebarMaterialRaw) ?? .solid)
     }
 
     private func goBackToWorkspace() {
@@ -84,6 +81,7 @@ struct DesktopSettingsSidebarView: View {
     private func categoryButton(_ category: DesktopSettingsCategory) -> some View {
         let isSelected = navigation.settingsCategory == category
         return Button {
+            navigation.settingsAnchor = nil
             navigation.settingsCategory = category
         } label: {
             HStack(spacing: 10) {
@@ -299,47 +297,16 @@ struct DesktopSettingsPage: View {
     }
 
     var body: some View {
-        ZStack {
-            DesktopWindowChromeBackground(
-                material: DesktopWindowMaterial(rawValue: windowMaterialRaw) ?? .solid
-            )
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 30) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(navigation.settingsCategory.title)
-                                .font(.system(size: 27, weight: .semibold, design: .rounded))
-                            Text(navigation.settingsCategory.detail)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        settingsContent
-                    }
-                    .padding(.horizontal, 38)
-                    .padding(.top, 48)
-                    .padding(.bottom, 40)
-                    .frame(maxWidth: 700, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                }
-                // A different category is a new document, not a continuation
-                // of the previous page's scroll position.
-                .id(navigation.settingsCategory)
-                .onAppear {
-                    if let anchor = navigation.settingsAnchor {
-                        revealSettingsAnchor(anchor, with: proxy)
-                    }
-                }
-                .onChange(of: navigation.settingsAnchor) { _, anchor in
-                    if let anchor {
-                        revealSettingsAnchor(anchor, with: proxy)
-                    }
-                }
-            }
-        }
+        settingsScrollView
+        .id(navigation.settingsCategory)
         .navigationTitle("Settings")
         .tint(accentColor)
+        .task(id: highlightedSettingsAnchor) {
+            guard highlightedSettingsAnchor != nil else { return }
+            try? await Task.sleep(for: .seconds(1.15))
+            guard !Task.isCancelled else { return }
+            highlightedSettingsAnchor = nil
+        }
         .task(id: settingsRefreshID) {
             guard navigation.page == .settings else { return }
             notifications.refreshAuthorizationStatus()
@@ -413,6 +380,41 @@ struct DesktopSettingsPage: View {
         } message: { plugin in
             Text("This removes only the \(plugin.displayName) plugin from the local Codex installation.")
         }
+    }
+
+    @ViewBuilder
+    private var settingsScrollView: some View {
+        switch navigation.settingsCategory {
+        case .general, .appearance, .notifications, .keyboard, .voice, .terminal, .browser:
+            DesktopSettingsScrollView(
+                content: settingsDocument,
+                anchor: navigation.settingsAnchor,
+                animatesAnchor: !reduceMotion,
+                onReveal: revealSettingsAnchor
+            )
+        case .providers, .projects, .runtime, .updates, .account, .integrations:
+            ScrollView { settingsDocument }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var settingsDocument: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(navigation.settingsCategory.title)
+                    .font(.system(size: 27, weight: .semibold, design: .rounded))
+                Text(navigation.settingsCategory.detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+
+            settingsContent
+        }
+        .padding(.horizontal, 38)
+        .padding(.top, 48)
+        .padding(.bottom, 40)
+        .frame(maxWidth: 700, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 
     private var memorySettingsDetail: String {
@@ -2381,7 +2383,7 @@ struct DesktopSettingsPage: View {
                         .frame(maxWidth: 280)
                     }
                 }
-                .id(DesktopSettingsAnchor.notificationMaterial)
+                .background { DesktopSettingsScrollMarker(anchor: .notificationMaterial) }
                 .overlay {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(
@@ -2472,23 +2474,11 @@ struct DesktopSettingsPage: View {
         }
     }
 
-    private func revealSettingsAnchor(
-        _ anchor: DesktopSettingsAnchor,
-        with proxy: ScrollViewProxy
-    ) {
-        guard navigation.settingsCategory == .appearance else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(90))
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.42)) {
-                proxy.scrollTo(anchor, anchor: .center)
-            }
-            highlightedSettingsAnchor = anchor
-            navigation.settingsAnchor = nil
-            try? await Task.sleep(for: .seconds(1.15))
-            if highlightedSettingsAnchor == anchor {
-                highlightedSettingsAnchor = nil
-            }
-        }
+    private func revealSettingsAnchor(_ anchor: DesktopSettingsAnchor) {
+        guard navigation.page == .settings, navigation.settingsCategory == .appearance,
+              navigation.settingsAnchor == anchor else { return }
+        highlightedSettingsAnchor = anchor
+        navigation.settingsAnchor = nil
     }
 
     private func changelogTimeline(action: @escaping (String) -> Void) -> some View {

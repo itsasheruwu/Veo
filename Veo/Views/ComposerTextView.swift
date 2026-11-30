@@ -109,7 +109,10 @@ struct ComposerTextView: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location: textView.visibleOffset(min(offset, limit)), length: 0))
             needsDisplay = true
         }
-        textView.typingAttributes = [.font: desiredFont, .foregroundColor: NSColor.labelColor]
+        let typingAttributes: [NSAttributedString.Key: Any] = [.font: desiredFont, .foregroundColor: NSColor.labelColor]
+        if !NSDictionary(dictionary: textView.typingAttributes).isEqual(to: typingAttributes) {
+            textView.typingAttributes = typingAttributes
+        }
         if needsDisplay {
             textView.needsDisplay = true
         }

@@ -116,10 +116,9 @@ private struct DesktopVisualEffectBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = .behindWindow
-        nsView.state = .followsWindowActiveState
-        nsView.isEmphasized = false
+        if nsView.material != material {
+            nsView.material = material
+        }
     }
 }
 
@@ -134,6 +133,9 @@ struct DesktopSidebarListSelectionStyle: NSViewRepresentable {
     }
 
     private final class FinderView: NSView {
+        private weak var styledTable: NSTableView?
+        private var styleUpdatePending = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             scheduleDisable()
@@ -145,27 +147,38 @@ struct DesktopSidebarListSelectionStyle: NSViewRepresentable {
         }
 
         func scheduleDisable() {
+            guard let window, !styleUpdatePending else { return }
+            if let styledTable, styledTable.window === window, styledTable.selectionHighlightStyle == .none {
+                return
+            }
+            styleUpdatePending = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                Self.disableNearbyTables(from: self)
+                styleUpdatePending = false
+                guard let window = self.window else { return }
+                if styledTable?.window !== window {
+                    styledTable = Self.nearbyTable(from: self)
+                }
+                if let styledTable, styledTable.selectionHighlightStyle != .none {
+                    styledTable.selectionHighlightStyle = .none
+                }
             }
         }
 
-        private static func disableNearbyTables(from view: NSView) {
+        private static func nearbyTable(from view: NSView) -> NSTableView? {
             var current: NSView? = view
             while let candidate = current {
                 if let table = table(in: candidate) {
-                    table.selectionHighlightStyle = .none
-                    return
+                    return table
                 }
                 for sibling in candidate.subviews {
                     if let table = table(in: sibling) {
-                        table.selectionHighlightStyle = .none
-                        return
+                        return table
                     }
                 }
                 current = candidate.superview
             }
+            return nil
         }
 
         private static func table(in root: NSView) -> NSTableView? {
@@ -369,9 +382,13 @@ struct DesktopWorkspaceView: View {
     @StateObject private var utilityPanel = DesktopUtilityPanelModel()
     @AppStorage(DesktopAppearancePreferences.windowMaterialKey) private var windowMaterialRaw =
         DesktopWindowMaterial.solid.rawValue
+    @AppStorage(DesktopAppearancePreferences.leftSidebarMaterialKey) private var sidebarMaterialRaw =
+        DesktopSidebarMaterial.solid.rawValue
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showsInteractiveTerminal = false
     @State private var isTerminalWorkspace = false
+    @State private var showsSidebarSearch = false
+    @State private var expandedSidebarAgentThreadIDs: Set<String> = []
     @State private var commandRenameTarget: DesktopThread?
     @State private var commandForkTarget: DesktopThread?
     @State private var commandDeleteTarget: DesktopThread?
@@ -382,45 +399,41 @@ struct DesktopWorkspaceView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            ZStack {
-                DesktopSidebarView(store: store) {
-                    navigation.showSettings()
-                } openUpdates: {
-                    navigation.showSettings(.updates)
+            Group {
+                if navigation.page == .settings {
+                    DesktopSettingsSidebarView(navigation: navigation)
+                } else if isTerminalWorkspace {
+                    DesktopTerminalSessionSidebar(
+                        store: store,
+                        hub: terminalHub,
+                        isWorkspace: $isTerminalWorkspace,
+                        isPresented: $showsInteractiveTerminal,
+                        openSettings: { navigation.showSettings() }
+                    )
+                } else {
+                    DesktopSidebarView(
+                        store: store,
+                        openSettings: { navigation.showSettings() },
+                        openUpdates: { navigation.showSettings(.updates) },
+                        showsSearch: $showsSidebarSearch,
+                        expandedAgentThreadIDs: $expandedSidebarAgentThreadIDs
+                    )
                 }
-                .opacity(navigation.page == .workspace && !isTerminalWorkspace ? 1 : 0)
-                .allowsHitTesting(navigation.page == .workspace && !isTerminalWorkspace)
-                .accessibilityHidden(navigation.page != .workspace || isTerminalWorkspace)
-
-                DesktopTerminalSessionSidebar(
-                    store: store,
-                    hub: terminalHub,
-                    isWorkspace: $isTerminalWorkspace,
-                    isPresented: $showsInteractiveTerminal
-                ) {
-                    navigation.showSettings()
-                }
-                .opacity(navigation.page == .workspace && isTerminalWorkspace ? 1 : 0)
-                .allowsHitTesting(navigation.page == .workspace && isTerminalWorkspace)
-                .accessibilityHidden(navigation.page != .workspace || !isTerminalWorkspace)
-
-                DesktopSettingsSidebarView(navigation: navigation)
-                    .opacity(navigation.page == .settings ? 1 : 0)
-                    .allowsHitTesting(navigation.page == .settings)
-                    .accessibilityHidden(navigation.page != .settings)
             }
+            .desktopSidebarChrome(DesktopSidebarMaterial(rawValue: sidebarMaterialRaw) ?? .solid)
             .navigationSplitViewColumnWidth(min: 236, ideal: DesktopTheme.sidebarWidth, max: 360)
         } detail: {
-            ZStack {
-                workspaceDetail
-                    .opacity(navigation.page == .workspace ? 1 : 0)
-                    .allowsHitTesting(navigation.page == .workspace)
-                    .accessibilityHidden(navigation.page != .workspace)
-
-                if navigation.page == .settings {
-                    DesktopSettingsPage(store: store, navigation: navigation)
+            DesktopRetainedWorkspaceView(
+                isVisible: navigation.page == .workspace,
+                content: AnyView(workspaceDetail)
+            )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    if navigation.page == .settings {
+                        DesktopSettingsPage(store: store, navigation: navigation)
+                    }
                 }
-            }
+                .navigationTitle(detailTitle)
             .background {
                 DesktopWindowChromeBackground(material: DesktopWindowMaterial(rawValue: windowMaterialRaw) ?? .solid)
                     .ignoresSafeArea(.container, edges: .top)
@@ -619,6 +632,14 @@ struct DesktopWorkspaceView: View {
                 }
             }
         }
+    }
+
+    private var detailTitle: String {
+        if navigation.page == .settings { return "Settings" }
+        if isTerminalWorkspace {
+            return store.hasExplicitWorkspace ? store.effectiveWorkspaceURL.lastPathComponent : "Terminal"
+        }
+        return store.selectedThread?.title ?? "New chat"
     }
 
     @ToolbarContentBuilder
@@ -1345,15 +1366,13 @@ private struct DesktopSidebarView: View {
     @AppStorage("VeoDesktop.sidebarSortMode") private var sidebarSortModeRaw = DesktopSidebarSortMode.priority.rawValue
     @AppStorage("VeoDesktop.manualThreadOrder") private var manualThreadOrderJSON = "[]"
     @AppStorage("VeoDesktop.projectDisplayNames") private var projectDisplayNamesJSON = "{}"
-    @AppStorage(DesktopAppearancePreferences.leftSidebarMaterialKey) private var sidebarMaterialRaw =
-        DesktopSidebarMaterial.solid.rawValue
-    @State private var showsSearch = false
+    @Binding var showsSearch: Bool
     @State private var renameTarget: DesktopThread?
     @State private var editingProjectPath: String?
     @State private var editingProjectName = ""
     @State private var forkTarget: DesktopThread?
     @State private var deleteTarget: DesktopThread?
-    @State private var expandedAgentThreadIDs = Set<String>()
+    @Binding var expandedAgentThreadIDs: Set<String>
     @State private var hoveredSidebarGroup: String?
     @State private var settingsGearTurns = 0
     @FocusState private var searchFocused: Bool
@@ -1469,7 +1488,6 @@ private struct DesktopSidebarView: View {
 
             sidebarFooter
         }
-        .desktopSidebarChrome(DesktopSidebarMaterial(rawValue: sidebarMaterialRaw) ?? .solid)
         .sheet(item: $renameTarget) { thread in
             DesktopRenameThreadView(thread: thread, store: store)
         }
@@ -2825,20 +2843,24 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
 
     final class FinderView: NSView {
         weak var coordinator: Coordinator?
+        private var attachmentScheduled = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             scheduleAttachment()
         }
 
-        override func layout() {
-            super.layout()
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
             scheduleAttachment()
         }
 
         func scheduleAttachment() {
+            guard !attachmentScheduled else { return }
+            attachmentScheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                attachmentScheduled = false
                 coordinator?.attach(toNearestScrollViewFrom: self)
             }
         }
@@ -2849,6 +2871,7 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
 
         private weak var scrollView: NSScrollView?
         private var boundsObserver: NSObjectProtocol?
+        private var lastScrollY: CGFloat = 0
 
         init(onUserScroll: @escaping (Bool) -> Void) {
             self.onUserScroll = onUserScroll
@@ -2872,6 +2895,7 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(boundsObserver)
             }
             scrollView = nearestScrollView
+            lastScrollY = nearestScrollView.contentView.bounds.origin.y
             nearestScrollView.contentView.postsBoundsChangedNotifications = true
             boundsObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
@@ -2883,6 +2907,11 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
         }
 
         private func handleBoundsChange() {
+            guard let scrollView, let documentView = scrollView.documentView else { return }
+            let scrollY = scrollView.contentView.bounds.origin.y
+            guard scrollY != lastScrollY else { return }
+            lastScrollY = scrollY
+
             guard let event = NSApp.currentEvent else { return }
             switch event.type {
             case .scrollWheel, .leftMouseDragged, .keyDown:
@@ -2891,20 +2920,26 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
                 return
             }
 
-            guard let scrollView, let documentView = scrollView.documentView else { return }
-            let visibleBottom = scrollView.contentView.bounds.maxY
-            let contentBottom = documentView.bounds.maxY
-            let distanceFromBottom = max(0, contentBottom - visibleBottom)
+            let visible = scrollView.documentVisibleRect
+            let distanceFromBottom = documentView.isFlipped
+                ? documentView.bounds.maxY - visible.maxY
+                : visible.minY - documentView.bounds.minY
             onUserScroll(distanceFromBottom <= 28)
         }
     }
 }
 
-private struct TimelineItemBoundsKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
+private struct DesktopTimelineMinimapPosition: Equatable {
+    let turnID: String
+    let distance: CGFloat
+}
 
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+private struct DesktopTimelineMinimapPositionKey: PreferenceKey {
+    static let defaultValue: DesktopTimelineMinimapPosition? = nil
+
+    static func reduce(value: inout DesktopTimelineMinimapPosition?, nextValue: () -> DesktopTimelineMinimapPosition?) {
+        guard let next = nextValue(), next.distance < (value?.distance ?? .infinity) else { return }
+        value = next
     }
 }
 
@@ -3084,10 +3119,18 @@ private struct DesktopConversationView: View {
     private var conversation: some View {
         GeometryReader { viewport in
             ScrollViewReader { proxy in
-                let timelineEntries = store.timelineEntries
                 let activeTimelineItemIDs = store.selectedActiveTimelineItemIDs
-                let turnAnchors = DesktopConversationTurnAnchors(store.timeline)
+                let turnAnchors = store.timelineTurnAnchors
                 let presentations = store.selectedTurnPresentations
+                let timelineEntries = store.timelineEntries.filter { entry in
+                    guard case .activity(let group) = entry,
+                          let first = group.items.first, let turnID = first.turnID,
+                          presentations[turnID]?.completedAt != nil,
+                          turnAnchors.promptByTurn[turnID] != nil,
+                          !expandedWorkTurns.contains(turnAnchors.segmentByItem[first.id] ?? turnID)
+                    else { return true }
+                    return group.isRoblox || group.isResearch || group.hasFailure
+                }
                 let livePromptID = store.timeline.first { $0.kind == .user && activeTimelineItemIDs.contains($0.id) }?.id
                 let hasCurrentMinimapSnapshot = showsThreadMinimap
                     && minimapSnapshotThreadID == store.selectedThreadID
@@ -3096,6 +3139,9 @@ private struct DesktopConversationView: View {
                     // navigation signal until the turn settles.
                     && (minimapSnapshotRevision == store.timelineRevision || store.isBusyTurn)
                 let visibleMinimapTurns = hasCurrentMinimapSnapshot ? minimapTurns : []
+                let minimapViewportHeight = visibleMinimapTurns.count > 1 && !store.isBusyTurn
+                    ? viewport.size.height
+                    : nil
                 let visibleMinimapAnalysisRequest = hasCurrentMinimapSnapshot && !store.isBusyTurn
                     ? minimapAnalysisRequest
                     : nil
@@ -3147,60 +3193,60 @@ private struct DesktopConversationView: View {
                                     DesktopConversationTurnDivider()
 
                                 case .message(let item):
-                                    DesktopTimelineRow(
-                                        store: store,
-                                        item: item,
-                                        workspaceURL: store.effectiveWorkspaceURL,
-                                        isTurnRunning: activeTimelineItemIDs.contains(item.id),
-                                        autoContinuationJob: item.kind == .error
-                                            ? store.autoContinuationJob(for: store.selectedThreadID)
-                                            : nil,
-                                        onAutoContinuationEnabled: { enabled in
-                                            guard let threadID = store.selectedThreadID else { return }
-                                            store.setAutoContinuationEnabled(enabled, threadID: threadID)
-                                        },
-                                        onRetryAutoContinuation: {
-                                            guard let threadID = store.selectedThreadID else { return }
-                                            store.retryAutoContinuation(threadID: threadID)
+                                    VStack(alignment: .leading, spacing: 20) {
+                                        DesktopTimelineRow(
+                                            store: store,
+                                            item: item,
+                                            workspaceURL: store.effectiveWorkspaceURL,
+                                            isTurnRunning: activeTimelineItemIDs.contains(item.id),
+                                            autoContinuationJob: item.kind == .error
+                                                ? store.autoContinuationJob(for: store.selectedThreadID)
+                                                : nil,
+                                            onAutoContinuationEnabled: { enabled in
+                                                guard let threadID = store.selectedThreadID else { return }
+                                                store.setAutoContinuationEnabled(enabled, threadID: threadID)
+                                            },
+                                            onRetryAutoContinuation: {
+                                                guard let threadID = store.selectedThreadID else { return }
+                                                store.retryAutoContinuation(threadID: threadID)
+                                            }
+                                        )
+                                        .background {
+                                            minimapPositionReader(itemIDs: [item.id], viewportHeight: minimapViewportHeight)
                                         }
-                                    )
-                                    .id(item.id)
-                                    .background {
-                                        if showsThreadMinimap, !store.isBusyTurn {
-                                            timelineBoundsReader(itemIDs: [item.id])
-                                        }
-                                    }
 
-                                    if item.kind == .user,
-                                       let turnID = item.turnID,
-                                       let presentation = presentations[turnID],
-                                       presentation.completedAt != nil {
-                                        let isContinuation = turnAnchors.promptByTurn[turnID] != item.id
-                                        let segment = isContinuation ? item.id : turnID
-                                        if !isContinuation || turnAnchors.workBySegment[segment] != nil {
-                                            DesktopConversationTurnStatus(
-                                                presentation: isContinuation ? turnAnchors.continuation(after: item, turn: presentation) : presentation,
-                                                isRunning: false,
-                                                isContinuation: isContinuation,
-                                                summary: turnAnchors.summary(for: segment),
-                                                hasDetails: turnAnchors.workBySegment[segment] != nil,
-                                                isExpanded: expandedWorkTurns.contains(segment),
-                                                toggle: {
-                                                    if !expandedWorkTurns.insert(segment).inserted {
-                                                        expandedWorkTurns.remove(segment)
+                                        if item.kind == .user,
+                                           let turnID = item.turnID,
+                                           let presentation = presentations[turnID],
+                                           presentation.completedAt != nil {
+                                            let isContinuation = turnAnchors.promptByTurn[turnID] != item.id
+                                            let segment = isContinuation ? item.id : turnID
+                                            if !isContinuation || turnAnchors.workBySegment[segment] != nil {
+                                                DesktopConversationTurnStatus(
+                                                    presentation: isContinuation ? turnAnchors.continuation(after: item, turn: presentation) : presentation,
+                                                    isRunning: false,
+                                                    isContinuation: isContinuation,
+                                                    summary: turnAnchors.summary(for: segment),
+                                                    hasDetails: turnAnchors.workBySegment[segment] != nil,
+                                                    isExpanded: expandedWorkTurns.contains(segment),
+                                                    toggle: {
+                                                        if !expandedWorkTurns.insert(segment).inserted {
+                                                            expandedWorkTurns.remove(segment)
+                                                        }
                                                     }
-                                                }
-                                            )
+                                                )
+                                            }
+                                        } else if livePromptID == item.id {
+                                            liveWorkStatus
                                         }
-                                    } else if livePromptID == item.id {
-                                        liveWorkStatus
-                                    }
 
-                                    if let turnID = item.turnID,
-                                       turnAnchors.replyByTurn[turnID] == item.id,
-                                       let diff = presentations[turnID]?.diff {
-                                        DesktopTurnDiffLink(diff: diff) { onOpenTurnDiff(diff) }
+                                        if let turnID = item.turnID,
+                                           turnAnchors.replyByTurn[turnID] == item.id,
+                                           let diff = presentations[turnID]?.diff {
+                                            DesktopTurnDiffLink(diff: diff) { onOpenTurnDiff(diff) }
+                                        }
                                     }
+                                    .id(item.id)
 
                                 case .plan(let item):
                                     if let threadID = store.selectedThreadID {
@@ -3218,22 +3264,11 @@ private struct DesktopConversationView: View {
                                         )
                                         .id(item.id)
                                         .background {
-                                            if showsThreadMinimap, !store.isBusyTurn {
-                                                timelineBoundsReader(itemIDs: [item.id])
-                                            }
+                                            minimapPositionReader(itemIDs: [item.id], viewportHeight: minimapViewportHeight)
                                         }
                                     }
 
                                 case .activity(let group):
-                                    let groupTurn = group.items.first?.turnID
-                                    let collapsed = groupTurn.map {
-                                        presentations[$0]?.completedAt != nil
-                                            && turnAnchors.promptByTurn[$0] != nil
-                                            && !expandedWorkTurns.contains(
-                                                group.items.first.flatMap { turnAnchors.segmentByItem[$0.id] } ?? $0
-                                            )
-                                    } ?? false
-                                    if !collapsed || group.hasFailure || group.isRoblox || group.isResearch {
                                     DesktopActivityGroupView(
                                         group: group,
                                         workspaceURL: store.effectiveWorkspaceURL,
@@ -3243,12 +3278,9 @@ private struct DesktopConversationView: View {
                                     )
                                     .id(group.id)
                                     .background {
-                                        if showsThreadMinimap, !store.isBusyTurn {
-                                            timelineBoundsReader(itemIDs: group.itemIDs)
-                                        }
+                                        minimapPositionReader(itemIDs: group.itemIDs, viewportHeight: minimapViewportHeight)
                                     }
 
-                                    }
                                 case .imageGeneration(let item):
                                     DesktopImageGenerationCard(item: item, workspaceURL: store.effectiveWorkspaceURL,
                                                                isTurnRunning: activeTimelineItemIDs.contains(item.id))
@@ -3261,9 +3293,7 @@ private struct DesktopConversationView: View {
                                     )
                                     .id(group.id)
                                     .background {
-                                        if showsThreadMinimap, !store.isBusyTurn {
-                                            timelineBoundsReader(itemIDs: group.itemIDs)
-                                        }
+                                        minimapPositionReader(itemIDs: group.itemIDs, viewportHeight: minimapViewportHeight)
                                     }
                                 }
                             }
@@ -3288,6 +3318,7 @@ private struct DesktopConversationView: View {
                             .frame(maxWidth: .infinity)
                             .background {
                                 DesktopTimelineScrollObserver { userIsNearBottom in
+                                    guard userIsNearBottom != isPinnedToBottom else { return }
                                     if userIsNearBottom {
                                         isPinnedToBottom = true
                                     } else {
@@ -3300,7 +3331,7 @@ private struct DesktopConversationView: View {
                         if showsThreadMinimap, visibleMinimapTurns.count > 1 {
                             DesktopThreadMinimapView(
                                 turns: visibleMinimapTurns,
-                                activeTurnID: activeMinimapTurnID,
+                                activeTurnID: $activeMinimapTurnID,
                                 material: minimapMaterial,
                                 onSelect: { turn in
                                     stopFollowingTail()
@@ -3354,12 +3385,9 @@ private struct DesktopConversationView: View {
                         isVisible: showsThreadMinimap
                     )
                 }
-                .onPreferenceChange(TimelineItemBoundsKey.self) { bounds in
-                    updateActiveMinimapTurn(
-                        bounds: bounds,
-                        turns: visibleMinimapTurns,
-                        viewportHeight: viewport.size.height
-                    )
+                .onPreferenceChange(DesktopTimelineMinimapPositionKey.self) { position in
+                    guard let turnID = position?.turnID, turnID != activeMinimapTurnID else { return }
+                    activeMinimapTurnID = turnID
                 }
                 .onChange(of: store.timeline.count) { _, _ in
                     scheduleScrollToEndIfPinned(proxy, animated: false)
@@ -3412,27 +3440,29 @@ private struct DesktopConversationView: View {
                     store.consumeTimelineNavigation()
                 }
                 .overlay(alignment: .bottom) {
-                    if !isPinnedToBottom {
-                        Button {
-                            isPinnedToBottom = true
-                            scrollToEnd(proxy, animated: true)
-                        } label: {
-                            Label("Jump to latest", systemImage: "arrow.down")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(.regularMaterial, in: Capsule())
-                                .overlay {
-                                    Capsule().stroke(DesktopTheme.hairline, lineWidth: 1)
-                                        .allowsHitTesting(false)
-                                }
+                    ZStack {
+                        if !isPinnedToBottom {
+                            Button {
+                                isPinnedToBottom = true
+                                scrollToEnd(proxy, animated: true)
+                            } label: {
+                                Label("Jump to latest", systemImage: "arrow.down")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .overlay {
+                                        Capsule().stroke(DesktopTheme.hairline, lineWidth: 1)
+                                            .allowsHitTesting(false)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, composerHeight + 8)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, composerHeight + 8)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPinnedToBottom)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPinnedToBottom)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsThreadMinimap)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: minimapHover?.turn.id)
             }
@@ -3505,13 +3535,20 @@ private struct DesktopConversationView: View {
     private static let scrollSpace = "veo.timeline.scroll"
     private static let bottomAnchor = "veo.timeline.bottom"
 
-    private func timelineBoundsReader(itemIDs: [String]) -> some View {
-        GeometryReader { row in
-            let frame = row.frame(in: .named(Self.scrollSpace))
-            Color.clear.preference(
-                key: TimelineItemBoundsKey.self,
-                value: Dictionary(itemIDs.map { ($0, frame) }, uniquingKeysWith: { first, _ in first })
-            )
+    @ViewBuilder
+    private func minimapPositionReader(itemIDs: [String], viewportHeight: CGFloat?) -> some View {
+        if let viewportHeight, let turnID = itemIDs.lazy.compactMap({ minimapTurnIDByItemID[$0] }).first {
+            GeometryReader { row in
+                let frame = row.frame(in: .named(Self.scrollSpace))
+                let focusY = min(max(viewportHeight * 0.28, 80), 190)
+                let distance = max(frame.minY - focusY, focusY - frame.maxY, 0)
+                Color.clear.preference(
+                    key: DesktopTimelineMinimapPositionKey.self,
+                    value: frame.maxY >= 0 && frame.minY <= viewportHeight
+                        ? DesktopTimelineMinimapPosition(turnID: turnID, distance: distance)
+                        : nil
+                )
+            }
         }
     }
 
@@ -3569,35 +3606,6 @@ private struct DesktopConversationView: View {
         } else {
             withAnimation(.easeInOut(duration: 0.28), scroll)
         }
-    }
-
-    private func updateActiveMinimapTurn(
-        bounds: [String: CGRect],
-        turns: [DesktopThreadMinimapTurn],
-        viewportHeight: CGFloat
-    ) {
-        guard showsThreadMinimap, turns.count > 1 else {
-            activeMinimapTurnID = nil
-            return
-        }
-        let turnByItemID = minimapTurnIDByItemID
-        let focusY = min(max(viewportHeight * 0.28, 80), 190)
-        var bestByTurn: [String: CGFloat] = [:]
-
-        for (itemID, frame) in bounds where frame.maxY >= 0 && frame.minY <= viewportHeight {
-            guard let turnID = turnByItemID[itemID] else { continue }
-            let distance: CGFloat
-            if frame.minY <= focusY, frame.maxY >= focusY {
-                distance = 0
-            } else {
-                distance = min(abs(frame.minY - focusY), abs(frame.maxY - focusY))
-            }
-            bestByTurn[turnID] = min(bestByTurn[turnID] ?? .greatestFiniteMagnitude, distance)
-        }
-
-        guard let next = bestByTurn.min(by: { $0.value < $1.value })?.key,
-              next != activeMinimapTurnID else { return }
-        activeMinimapTurnID = next
     }
 
     private var runtimeStarting: some View {

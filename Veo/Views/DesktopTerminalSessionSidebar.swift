@@ -11,8 +11,6 @@ struct DesktopTerminalSessionSidebar: View {
     @Binding var isPresented: Bool
     let openSettings: () -> Void
     @Environment(\.veoAccent) private var veoAccent
-    @AppStorage(DesktopAppearancePreferences.leftSidebarMaterialKey) private var sidebarMaterialRaw =
-        DesktopSidebarMaterial.solid.rawValue
     @State private var hoveredSessionID: UUID?
     @State private var settingsGearTurns = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,7 +70,6 @@ struct DesktopTerminalSessionSidebar: View {
 
             sidebarFooter
         }
-        .desktopSidebarChrome(DesktopSidebarMaterial(rawValue: sidebarMaterialRaw) ?? .solid)
     }
 
     private var primaryActions: some View {

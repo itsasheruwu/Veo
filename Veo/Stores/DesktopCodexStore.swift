@@ -59,6 +59,7 @@ final class DesktopCodexStore {
             timelineRevision &+= 1
             timelineIndexNeedsRebuild = true
             cachedTimelineEntries = nil
+            cachedTimelineTurnAnchors = nil
             if !isSuppressingDeltaFlushAsyncQuestionIngestion,
                let threadID = selectedThreadID {
                 for item in timeline where !item.asyncQuestions.isEmpty {
@@ -482,6 +483,7 @@ final class DesktopCodexStore {
     @ObservationIgnored private var threadMinimapAnalysisTask: Task<Void, Never>?
     private var threadMinimapAnalysisKey: String?
     @ObservationIgnored private var cachedTimelineEntries: [DesktopTimelineEntry]?
+    @ObservationIgnored private var cachedTimelineTurnAnchors: DesktopConversationTurnAnchors?
     @ObservationIgnored private var timelineIndexByItemID: [String: Int] = [:]
     @ObservationIgnored private var timelineIndexNeedsRebuild = true
     @ObservationIgnored private var pendingTimelineDeltasByItemID: [String: PendingTimelineDelta] = [:]
@@ -1401,6 +1403,14 @@ final class DesktopCodexStore {
         let entries = DesktopTimelineEntry.make(from: timeline)
         cachedTimelineEntries = entries
         return entries
+    }
+
+    var timelineTurnAnchors: DesktopConversationTurnAnchors {
+        _ = timelineRevision
+        if let cachedTimelineTurnAnchors { return cachedTimelineTurnAnchors }
+        let anchors = DesktopConversationTurnAnchors(timeline)
+        cachedTimelineTurnAnchors = anchors
+        return anchors
     }
 
     /// Timeline rows that belong to the selected thread's current in-flight turn.

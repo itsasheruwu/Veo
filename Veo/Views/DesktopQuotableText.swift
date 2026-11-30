@@ -20,9 +20,12 @@ struct DesktopQuotableText: NSViewRepresentable {
         let view = QuoteTextView()
         view.isEditable = false
         view.isSelectable = true
+        view.isVerticallyResizable = false
         view.drawsBackground = false
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.heightTracksTextView = false
         view.delegate = view
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
@@ -35,7 +38,6 @@ struct DesktopQuotableText: NSViewRepresentable {
         view.source = text
         view.pointSize = size
         view.code = code
-        view.measuredSize = nil
         view.dismissQuote()
         let rendered = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
@@ -50,29 +52,27 @@ struct DesktopQuotableText: NSViewRepresentable {
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             rendered.append(NSAttributedString(string: String(text[run.range].characters), attributes: attrs))
         }
-        view.textStorage?.setAttributedString(rendered)
-        view.invalidateIntrinsicContentSize()
+        view.updateRenderedText(rendered)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: QuoteTextView, context: Context) -> CGSize? {
-        guard let manager = view.layoutManager, let container = view.textContainer else { return nil }
-        let width = code ? CGFloat.greatestFiniteMagnitude : max(1, proposal.width ?? 800)
-        if let (cachedWidth, measured) = view.measuredSize, cachedWidth == width, container.containerSize.width == width {
-            return measured
-        }
-        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        manager.ensureLayout(for: container)
-        let used = manager.usedRect(for: container)
-        let measured = CGSize(width: code ? ceil(used.width) : width, height: max(ceil(size + 3), ceil(used.height)))
-        view.measuredSize = (width, measured)
-        return measured
+        let width = proposal.width.flatMap { $0.isFinite ? max(1, $0) : nil } ?? 800
+        return view.measureText(proposedWidth: width)
     }
 
     static func dismantleNSView(_ view: QuoteTextView, coordinator: ()) { view.dismissQuote() }
 }
 
 final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
-    var measuredSize: (CGFloat, CGSize)?
+    private var measuredSize: (CGFloat, CGSize)?
+    private let measurementLayout = NSLayoutManager()
+    private lazy var measurementContainer: NSTextContainer = {
+        let container = NSTextContainer()
+        container.lineFragmentPadding = 0
+        textStorage?.addLayoutManager(measurementLayout)
+        measurementLayout.addTextContainer(container)
+        return container
+    }()
     var source: AttributedString?
     var pointSize: CGFloat = 14
     var code = false
@@ -80,6 +80,25 @@ final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
     var openLink: ((URL) -> Void)?
     private var quotePopover: NSPopover?
     private var monitor: Any?
+
+    func updateRenderedText(_ text: NSAttributedString) {
+        textStorage?.setAttributedString(text)
+        measuredSize = nil
+        invalidateIntrinsicContentSize()
+    }
+
+    func measureText(proposedWidth: CGFloat) -> CGSize {
+        let width = code ? CGFloat.greatestFiniteMagnitude : proposedWidth
+        if let (cachedWidth, size) = measuredSize, cachedWidth == width { return size }
+
+        // SwiftUI can try several widths before placing the live text view.
+        measurementContainer.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
+        measurementLayout.ensureLayout(for: measurementContainer)
+        let used = measurementLayout.usedRect(for: measurementContainer)
+        let size = CGSize(width: code ? ceil(used.width) : width, height: max(ceil(pointSize + 3), ceil(used.height)))
+        measuredSize = (width, size)
+        return size
+    }
 
     // The representable fills the transcript column, even for a one-word line.
     // Let the surrounding view own the pointer outside the laid-out text.
@@ -97,9 +116,18 @@ final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
 
     override func resetCursorRects() {
         guard let manager = layoutManager, let container = textContainer else { return }
-        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, used, _, _, _ in
-            let rect = used.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
-            self.addCursorRect(rect.intersection(self.visibleRect), cursor: .iBeam)
+        let visible = visibleRect
+        guard !visible.isEmpty else { return }
+        let origin = textContainerOrigin
+        let visibleInContainer = visible.offsetBy(dx: -origin.x, dy: -origin.y)
+        let visibleGlyphs = manager.glyphRange(forBoundingRect: visibleInContainer, in: container)
+        guard visibleGlyphs.length > 0 else { return }
+        manager.enumerateLineFragments(forGlyphRange: visibleGlyphs) { _, used, _, _, _ in
+            let rect = used.offsetBy(dx: origin.x, dy: origin.y).intersection(visible)
+            // Offscreen lines produce a null intersection that AppKit rejects.
+            guard !rect.isEmpty, rect.minX.isFinite, rect.minY.isFinite,
+                  rect.maxX.isFinite, rect.maxY.isFinite else { return }
+            self.addCursorRect(rect, cursor: .iBeam)
         }
     }
 

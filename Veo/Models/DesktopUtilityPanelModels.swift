@@ -8,6 +8,7 @@ enum DesktopUtilityPanelTab: String, CaseIterable, Identifiable {
     case plan
     case review
     case browser
+    case simulator
     case files
     case subagents
     case sideChat
@@ -21,6 +22,7 @@ enum DesktopUtilityPanelTab: String, CaseIterable, Identifiable {
         case .plan: return "list.bullet.clipboard"
         case .review: return "arrow.left.arrow.right"
         case .browser: return "globe"
+        case .simulator: return "iphone"
         case .files: return "folder"
         case .subagents: return "person.2.wave.2"
         case .sideChat: return "bubble.left.and.bubble.right"
@@ -33,6 +35,7 @@ struct DesktopUtilityPanelItem: Identifiable, Hashable {
         case plan(DesktopPlanReference)
         case review
         case browser(UUID)
+        case simulator
         case files
         case subagents
         case sideChat
@@ -42,6 +45,7 @@ struct DesktopUtilityPanelItem: Identifiable, Hashable {
             case .plan: return .plan
             case .review: return .review
             case .browser: return .browser
+            case .simulator: return .simulator
             case .files: return .files
             case .subagents: return .subagents
             case .sideChat: return .sideChat
@@ -85,6 +89,7 @@ final class DesktopUtilityPanelModel: ObservableObject {
 
     let files: DesktopFilesModel
     let browser: DesktopBrowserModel
+    let simulator: DesktopSimulatorModel
 
     private let defaults: UserDefaults
     private var workspaceKey = ""
@@ -102,6 +107,7 @@ final class DesktopUtilityPanelModel: ObservableObject {
         self.defaults = defaults
         files = DesktopFilesModel()
         browser = DesktopBrowserModel()
+        simulator = DesktopSimulatorModel(defaults: defaults)
         preferredKind = defaults.string(forKey: DesktopUtilityPreferences.selectedTabKey)
             .flatMap(DesktopUtilityPanelTab.init(rawValue:)) ?? .review
         planByThread = defaults.data(forKey: DesktopUtilityPreferences.planSelectionKey)
@@ -143,6 +149,14 @@ final class DesktopUtilityPanelModel: ObservableObject {
             selectTab(item.id)
         case .browser:
             _ = browser.addTab()
+        case .simulator:
+            if let existing = tabs.first(where: { $0.content.kind == .simulator }) {
+                selectTab(existing.id)
+            } else {
+                let item = DesktopUtilityPanelItem(content: .simulator)
+                tabs.append(item)
+                selectTab(item.id)
+            }
         case .files:
             let item = DesktopUtilityPanelItem(content: .files)
             tabs.append(item)
@@ -285,6 +299,9 @@ final class DesktopUtilityPanelModel: ObservableObject {
             tabs.append(DesktopUtilityPanelItem(content: .review))
             tabs.append(contentsOf: browser.tabs.map { DesktopUtilityPanelItem(content: .browser($0.id)) })
             tabs.append(DesktopUtilityPanelItem(content: .files))
+            if preferredKind == .simulator {
+                tabs.append(DesktopUtilityPanelItem(content: .simulator))
+            }
         }
 
         if let threadID,

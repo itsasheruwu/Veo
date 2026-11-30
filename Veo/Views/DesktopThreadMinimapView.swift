@@ -341,7 +341,7 @@ struct DesktopThreadMinimapView: View {
     @Environment(\.veoAccent) private var veoAccent
 
     let turns: [DesktopThreadMinimapTurn]
-    let activeTurnID: String?
+    @Binding var activeTurnID: String?
     let material: DesktopMinimapMaterial
     let onSelect: (DesktopThreadMinimapTurn) -> Void
     let onHover: (DesktopThreadMinimapHover?) -> Void

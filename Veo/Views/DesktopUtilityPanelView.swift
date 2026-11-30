@@ -72,6 +72,8 @@ struct DesktopUtilityPanelView: View {
                 accountLoginSession: store.accountLoginSession,
                 onCancelAccountLogin: { store.cancelAccountLogin() }
             )
+        case .some(.simulator):
+            DesktopSimulatorPanelView(model: model.simulator)
         case .some(.files):
             DesktopFilesPanelView(files: model.files, repository: store.gitRepository) { fileURL, workspaceURL in
                 model.openWorkspaceFile(fileURL, workspaceURL: workspaceURL)
@@ -173,6 +175,11 @@ struct DesktopUtilityPanelView: View {
                 Label("Browser Tab", systemImage: DesktopUtilityPanelTab.browser.systemImage)
             }
             Button {
+                model.addTab(.simulator)
+            } label: {
+                Label("Simulator", systemImage: DesktopUtilityPanelTab.simulator.systemImage)
+            }
+            Button {
                 model.addTab(.files)
             } label: {
                 Label("Files", systemImage: DesktopUtilityPanelTab.files.systemImage)
@@ -230,6 +237,16 @@ struct DesktopUtilityPanelView: View {
             DesktopUtilityTabButton(
                 title: "Files",
                 systemImage: DesktopUtilityPanelTab.files.systemImage,
+                isLoading: false,
+                isSelected: model.selectedTabID == item.id,
+                select: { model.selectTab(item.id) },
+                close: { model.closeTab(item.id) }
+            )
+            .contextMenu { tabContextMenu(item: item, index: index) }
+        case .simulator:
+            DesktopUtilityTabButton(
+                title: DesktopUtilityPanelTab.simulator.title,
+                systemImage: DesktopUtilityPanelTab.simulator.systemImage,
                 isLoading: false,
                 isSelected: model.selectedTabID == item.id,
                 select: { model.selectTab(item.id) },

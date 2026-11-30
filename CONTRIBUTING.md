@@ -4,7 +4,7 @@ Thanks for helping improve Veo. This repository contains a single native macOS a
 
 ## Before you start
 
-- Use macOS 14 or later and Xcode 16 or later.
+- Build releases and check native control appearance with the macOS 26 SDK or later. The app supports macOS 14 and later at runtime.
 - Install and authenticate the Codex CLI.
 - Read [AGENTS.md](AGENTS.md) for the repository's runtime invariants and implementation guardrails.
 - Keep unrelated local changes intact. The repository is often developed with an in-progress working tree.

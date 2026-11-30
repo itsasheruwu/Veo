@@ -2929,20 +2929,6 @@ private struct DesktopTimelineScrollObserver: NSViewRepresentable {
     }
 }
 
-private struct DesktopTimelineMinimapPosition: Equatable {
-    let turnID: String
-    let distance: CGFloat
-}
-
-private struct DesktopTimelineMinimapPositionKey: PreferenceKey {
-    static let defaultValue: DesktopTimelineMinimapPosition? = nil
-
-    static func reduce(value: inout DesktopTimelineMinimapPosition?, nextValue: () -> DesktopTimelineMinimapPosition?) {
-        guard let next = nextValue(), next.distance < (value?.distance ?? .infinity) else { return }
-        value = next
-    }
-}
-
 private struct DesktopComposerHeightPreferenceKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
 
@@ -3120,6 +3106,7 @@ private struct DesktopConversationView: View {
         GeometryReader { viewport in
             ScrollViewReader { proxy in
                 let activeTimelineItemIDs = store.selectedActiveTimelineItemIDs
+                let workspaceURL = store.effectiveWorkspaceURL
                 let turnAnchors = store.timelineTurnAnchors
                 let presentations = store.selectedTurnPresentations
                 let timelineEntries = store.timelineEntries.filter { entry in
@@ -3131,7 +3118,7 @@ private struct DesktopConversationView: View {
                     else { return true }
                     return group.isRoblox || group.isResearch || group.hasFailure
                 }
-                let livePromptID = store.timeline.first { $0.kind == .user && activeTimelineItemIDs.contains($0.id) }?.id
+                let livePromptID = activeTimelineItemIDs.isEmpty ? nil : store.timeline.first { $0.kind == .user && activeTimelineItemIDs.contains($0.id) }?.id
                 let hasCurrentMinimapSnapshot = showsThreadMinimap
                     && minimapSnapshotThreadID == store.selectedThreadID
                     // Keep the last settled map visible while a turn streams. Rebuilding
@@ -3188,112 +3175,110 @@ private struct DesktopConversationView: View {
                             DesktopTimelineSkeleton()
                         } else {
                             ForEach(timelineEntries) { entry in
-                                switch entry {
-                                case .turnDivider:
-                                    DesktopConversationTurnDivider()
+                                VStack(alignment: .leading, spacing: 0) {
+                                    switch entry {
+                                    case .turnDivider:
+                                        DesktopConversationTurnDivider()
 
-                                case .message(let item):
-                                    VStack(alignment: .leading, spacing: 20) {
-                                        DesktopTimelineRow(
-                                            store: store,
-                                            item: item,
-                                            workspaceURL: store.effectiveWorkspaceURL,
-                                            isTurnRunning: activeTimelineItemIDs.contains(item.id),
-                                            autoContinuationJob: item.kind == .error
-                                                ? store.autoContinuationJob(for: store.selectedThreadID)
-                                                : nil,
-                                            onAutoContinuationEnabled: { enabled in
-                                                guard let threadID = store.selectedThreadID else { return }
-                                                store.setAutoContinuationEnabled(enabled, threadID: threadID)
-                                            },
-                                            onRetryAutoContinuation: {
-                                                guard let threadID = store.selectedThreadID else { return }
-                                                store.retryAutoContinuation(threadID: threadID)
-                                            }
-                                        )
-                                        .background {
-                                            minimapPositionReader(itemIDs: [item.id], viewportHeight: minimapViewportHeight)
-                                        }
+                                    case .message(let item):
+                                        VStack(alignment: .leading, spacing: 20) {
+                                            DesktopTimelineRow(
+                                                store: store,
+                                                item: item,
+                                                workspaceURL: workspaceURL,
+                                                isTurnRunning: activeTimelineItemIDs.contains(item.id),
+                                                autoContinuationJob: item.kind == .error
+                                                    ? store.autoContinuationJob(for: store.selectedThreadID)
+                                                    : nil,
+                                                onAutoContinuationEnabled: { enabled in
+                                                    guard let threadID = store.selectedThreadID else { return }
+                                                    store.setAutoContinuationEnabled(enabled, threadID: threadID)
+                                                },
+                                                onRetryAutoContinuation: {
+                                                    guard let threadID = store.selectedThreadID else { return }
+                                                    store.retryAutoContinuation(threadID: threadID)
+                                                }
+                                            )
 
-                                        if item.kind == .user,
-                                           let turnID = item.turnID,
-                                           let presentation = presentations[turnID],
-                                           presentation.completedAt != nil {
-                                            let isContinuation = turnAnchors.promptByTurn[turnID] != item.id
-                                            let segment = isContinuation ? item.id : turnID
-                                            if !isContinuation || turnAnchors.workBySegment[segment] != nil {
-                                                DesktopConversationTurnStatus(
-                                                    presentation: isContinuation ? turnAnchors.continuation(after: item, turn: presentation) : presentation,
-                                                    isRunning: false,
-                                                    isContinuation: isContinuation,
-                                                    summary: turnAnchors.summary(for: segment),
-                                                    hasDetails: turnAnchors.workBySegment[segment] != nil,
-                                                    isExpanded: expandedWorkTurns.contains(segment),
-                                                    toggle: {
-                                                        if !expandedWorkTurns.insert(segment).inserted {
-                                                            expandedWorkTurns.remove(segment)
+                                            if item.kind == .user,
+                                               let turnID = item.turnID,
+                                               let presentation = presentations[turnID],
+                                               presentation.completedAt != nil {
+                                                let isContinuation = turnAnchors.promptByTurn[turnID] != item.id
+                                                let segment = isContinuation ? item.id : turnID
+                                                if !isContinuation || turnAnchors.workBySegment[segment] != nil {
+                                                    DesktopConversationTurnStatus(
+                                                        presentation: isContinuation ? turnAnchors.continuation(after: item, turn: presentation) : presentation,
+                                                        isRunning: false,
+                                                        isContinuation: isContinuation,
+                                                        summary: turnAnchors.summary(for: segment),
+                                                        hasDetails: turnAnchors.workBySegment[segment] != nil,
+                                                        isExpanded: expandedWorkTurns.contains(segment),
+                                                        toggle: {
+                                                            if !expandedWorkTurns.insert(segment).inserted {
+                                                                expandedWorkTurns.remove(segment)
+                                                            }
                                                         }
-                                                    }
-                                                )
+                                                    )
+                                                }
+                                            } else if livePromptID == item.id {
+                                                liveWorkStatus
                                             }
-                                        } else if livePromptID == item.id {
-                                            liveWorkStatus
+
+                                            if let turnID = item.turnID,
+                                               turnAnchors.replyByTurn[turnID] == item.id,
+                                               let diff = presentations[turnID]?.diff {
+                                                DesktopTurnDiffLink(diff: diff) { onOpenTurnDiff(diff) }
+                                            }
                                         }
 
-                                        if let turnID = item.turnID,
-                                           turnAnchors.replyByTurn[turnID] == item.id,
-                                           let diff = presentations[turnID]?.diff {
-                                            DesktopTurnDiffLink(diff: diff) { onOpenTurnDiff(diff) }
+                                    case .plan(let item):
+                                        if let threadID = store.selectedThreadID {
+                                            let reference = DesktopPlanReference(
+                                                threadID: threadID,
+                                                itemID: item.id
+                                            )
+                                            DesktopPlanDocumentView(
+                                                store: store,
+                                                reference: reference,
+                                                fallbackMarkdown: item.body,
+                                                isStreaming: store.planArtifact(for: reference) == nil
+                                                    && activeTimelineItemIDs.contains(item.id),
+                                                onOpenSidebar: onOpenPlan
+                                            )
                                         }
-                                    }
-                                    .id(item.id)
 
-                                case .plan(let item):
-                                    if let threadID = store.selectedThreadID {
-                                        let reference = DesktopPlanReference(
-                                            threadID: threadID,
-                                            itemID: item.id
+                                    case .activity(let group):
+                                        DesktopActivityGroupView(
+                                            group: group,
+                                            workspaceURL: workspaceURL,
+                                            isTurnRunning: group.itemIDs.contains(where: activeTimelineItemIDs.contains),
+                                            subagents: store.subagents(in: group.items),
+                                            onOpenSubagent: onOpenSubagent
                                         )
-                                        DesktopPlanDocumentView(
-                                            store: store,
-                                            reference: reference,
-                                            fallbackMarkdown: item.body,
-                                            isStreaming: store.planArtifact(for: reference) == nil
-                                                && activeTimelineItemIDs.contains(item.id),
-                                            onOpenSidebar: onOpenPlan
+
+                                    case .imageGeneration(let item):
+                                        DesktopImageGenerationCard(item: item, workspaceURL: workspaceURL,
+                                                                   isTurnRunning: activeTimelineItemIDs.contains(item.id))
+
+                                    case .viewedImages(let group):
+                                        DesktopViewedImagesView(
+                                            group: group,
+                                            workspaceURL: workspaceURL
                                         )
-                                        .id(item.id)
-                                        .background {
-                                            minimapPositionReader(itemIDs: [item.id], viewportHeight: minimapViewportHeight)
+                                    }
+                                }
+                                .id(entry.id)
+                                .background {
+                                    if let minimapViewportHeight, let topicID = minimapTopic(for: entry) {
+                                        let focusY = min(max(minimapViewportHeight * 0.28, 80), 190)
+                                        Color.clear.onGeometryChange(for: String?.self) { row in
+                                            let frame = row.frame(in: .named(Self.scrollSpace))
+                                            // Split the 20-point gap between adjacent rows.
+                                            return frame.minY - 10 <= focusY && focusY < frame.maxY + 10 ? topicID : nil
+                                        } action: { topic in
+                                            if let topic, activeMinimapTurnID != topic { activeMinimapTurnID = topic }
                                         }
-                                    }
-
-                                case .activity(let group):
-                                    DesktopActivityGroupView(
-                                        group: group,
-                                        workspaceURL: store.effectiveWorkspaceURL,
-                                        isTurnRunning: group.itemIDs.contains(where: activeTimelineItemIDs.contains),
-                                        subagents: store.subagents(in: group.items),
-                                        onOpenSubagent: onOpenSubagent
-                                    )
-                                    .id(group.id)
-                                    .background {
-                                        minimapPositionReader(itemIDs: group.itemIDs, viewportHeight: minimapViewportHeight)
-                                    }
-
-                                case .imageGeneration(let item):
-                                    DesktopImageGenerationCard(item: item, workspaceURL: store.effectiveWorkspaceURL,
-                                                               isTurnRunning: activeTimelineItemIDs.contains(item.id))
-                                        .id(item.id)
-
-                                case .viewedImages(let group):
-                                    DesktopViewedImagesView(
-                                        group: group,
-                                        workspaceURL: store.effectiveWorkspaceURL
-                                    )
-                                    .id(group.id)
-                                    .background {
-                                        minimapPositionReader(itemIDs: group.itemIDs, viewportHeight: minimapViewportHeight)
                                     }
                                 }
                             }
@@ -3385,14 +3370,7 @@ private struct DesktopConversationView: View {
                         isVisible: showsThreadMinimap
                     )
                 }
-                .onPreferenceChange(DesktopTimelineMinimapPositionKey.self) { position in
-                    guard let turnID = position?.turnID, turnID != activeMinimapTurnID else { return }
-                    activeMinimapTurnID = turnID
-                }
-                .onChange(of: store.timeline.count) { _, _ in
-                    scheduleScrollToEndIfPinned(proxy, animated: false)
-                }
-                .onChange(of: store.timeline.last) { _, _ in
+                .onChange(of: store.timelineRevision) { _, _ in
                     scheduleScrollToEndIfPinned(proxy, animated: false)
                 }
                 .onChange(of: composerHeight) { _, _ in
@@ -3535,20 +3513,12 @@ private struct DesktopConversationView: View {
     private static let scrollSpace = "veo.timeline.scroll"
     private static let bottomAnchor = "veo.timeline.bottom"
 
-    @ViewBuilder
-    private func minimapPositionReader(itemIDs: [String], viewportHeight: CGFloat?) -> some View {
-        if let viewportHeight, let turnID = itemIDs.lazy.compactMap({ minimapTurnIDByItemID[$0] }).first {
-            GeometryReader { row in
-                let frame = row.frame(in: .named(Self.scrollSpace))
-                let focusY = min(max(viewportHeight * 0.28, 80), 190)
-                let distance = max(frame.minY - focusY, focusY - frame.maxY, 0)
-                Color.clear.preference(
-                    key: DesktopTimelineMinimapPositionKey.self,
-                    value: frame.maxY >= 0 && frame.minY <= viewportHeight
-                        ? DesktopTimelineMinimapPosition(turnID: turnID, distance: distance)
-                        : nil
-                )
-            }
+    private func minimapTopic(for entry: DesktopTimelineEntry) -> String? {
+        switch entry {
+        case .turnDivider(let itemID): return minimapTurnIDByItemID[itemID]
+        case .activity(let group): return group.items.lazy.compactMap { minimapTurnIDByItemID[$0.id] }.first
+        case .viewedImages(let group): return group.items.lazy.compactMap { minimapTurnIDByItemID[$0.id] }.first
+        default: return minimapTurnIDByItemID[entry.id]
         }
     }
 

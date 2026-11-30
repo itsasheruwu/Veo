@@ -64,7 +64,7 @@ struct DesktopQuotableText: NSViewRepresentable {
 }
 
 final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
-    private var measuredSize: (CGFloat, CGSize)?
+    private var measuredSizes: [CGFloat: CGSize] = [:]
     private let measurementLayout = NSLayoutManager()
     private lazy var measurementContainer: NSTextContainer = {
         let container = NSTextContainer()
@@ -83,20 +83,21 @@ final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
 
     func updateRenderedText(_ text: NSAttributedString) {
         textStorage?.setAttributedString(text)
-        measuredSize = nil
+        measuredSizes.removeAll(keepingCapacity: true)
         invalidateIntrinsicContentSize()
     }
 
     func measureText(proposedWidth: CGFloat) -> CGSize {
         let width = code ? CGFloat.greatestFiniteMagnitude : proposedWidth
-        if let (cachedWidth, size) = measuredSize, cachedWidth == width { return size }
+        if let size = measuredSizes[width] { return size }
 
         // SwiftUI can try several widths before placing the live text view.
         measurementContainer.containerSize = CGSize(width: width, height: .greatestFiniteMagnitude)
         measurementLayout.ensureLayout(for: measurementContainer)
         let used = measurementLayout.usedRect(for: measurementContainer)
         let size = CGSize(width: code ? ceil(used.width) : width, height: max(ceil(pointSize + 3), ceil(used.height)))
-        measuredSize = (width, size)
+        if measuredSizes.count >= 4 { measuredSizes.removeAll(keepingCapacity: true) }
+        measuredSizes[width] = size
         return size
     }
 
@@ -106,6 +107,7 @@ final class QuoteTextView: NSTextView, NSTextViewDelegate, NSPopoverDelegate {
         guard let manager = layoutManager, let container = textContainer,
               let parent = superview else { return super.hitTest(point) }
         let local = convert(point, from: parent)
+        guard bounds.contains(local) else { return nil }
         let location = NSPoint(x: local.x - textContainerOrigin.x, y: local.y - textContainerOrigin.y)
         let glyph = manager.glyphIndex(for: location, in: container)
         guard glyph < manager.numberOfGlyphs,

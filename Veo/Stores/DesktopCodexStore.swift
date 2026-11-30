@@ -139,7 +139,7 @@ final class DesktopCodexStore {
             scheduleThreadSearch()
         }
     }
-    var accessMode: DesktopAccessMode = .workspace
+    var accessMode: DesktopAccessMode { storedAccess(for: currentDraftContextID) }
     var workspaceURL: URL?
     var requestedWorktreeProject: URL?
     var isLoadingTimeline = false
@@ -418,7 +418,10 @@ final class DesktopCodexStore {
     private var hasStarted = false
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
     @ObservationIgnored private var pendingOverlayReload = false
-    private(set) var defaultAccessMode: DesktopAccessMode = .workspace
+    private var savedDefaultAccessMode: DesktopAccessMode?
+    var defaultAccessMode: DesktopAccessMode {
+        savedDefaultAccessMode ?? (capabilities.supports(.approvalAutoReview) ? .autoReview : .workspace)
+    }
     private var accessByDraftContext: [String: String] = [:]
     private var interactionModeByThreadID: [String: DesktopInteractionMode] = [:]
     private var wildThreadIDs = Set<String>()
@@ -543,7 +546,7 @@ final class DesktopCodexStore {
         }
         if let rawMode = defaults.string(forKey: "VeoDesktop.accessMode"),
            let mode = DesktopAccessMode(rawValue: rawMode) {
-            defaultAccessMode = mode
+            savedDefaultAccessMode = mode
         }
         accessByDraftContext = defaults.dictionary(forKey: "VeoDesktop.accessByDraftContext") as? [String: String] ?? [:]
         if let savedSelection = defaults.string(forKey: "VeoDesktop.selectedThreadID") {
@@ -615,7 +618,6 @@ final class DesktopCodexStore {
         )
         serverQueueManagedClientIDs.formUnion(defaults.stringArray(forKey: "VeoDesktop.serverQueueManagedIDs") ?? [])
         serverQueueUncertainClientIDs = Set(defaults.stringArray(forKey: "VeoDesktop.serverQueueUncertainIDs") ?? [])
-        accessMode = storedAccess(for: currentDraftContextID)
         draft = draftsByContextID[currentDraftContextID] ?? ""
         attachments = attachmentsByContextID[currentDraftContextID] ?? []
         autoContinuationJobs = autoContinuationCoordinator.jobs
@@ -4985,7 +4987,6 @@ final class DesktopCodexStore {
             transientError = reason
             return
         }
-        accessMode = mode
         persistAccess(mode, context: currentDraftContextID)
     }
 
@@ -4994,9 +4995,8 @@ final class DesktopCodexStore {
             transientError = reason
             return
         }
-        defaultAccessMode = mode
+        savedDefaultAccessMode = mode
         defaults.set(mode.rawValue, forKey: "VeoDesktop.accessMode")
-        if accessByDraftContext[currentDraftContextID] == nil { accessMode = mode }
     }
 
     private func storedAccess(for context: String) -> DesktopAccessMode {
@@ -8747,7 +8747,6 @@ final class DesktopCodexStore {
     }
 
     private func restoreDraft() {
-        accessMode = storedAccess(for: currentDraftContextID)
         draft = draftsByContextID[currentDraftContextID] ?? ""
         attachments = attachmentsByContextID[currentDraftContextID] ?? []
     }

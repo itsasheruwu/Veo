@@ -113,18 +113,23 @@ struct MarkdownMessageView: View {
             }
             return .handled
         })
-        .onAppear(perform: prepareInitialReveal)
+        .onAppear { if isStreaming { prepareInitialReveal() } }
         .onChange(of: source) { _, updatedSource in
-            receiveStreamUpdate(updatedSource)
+            if isStreaming { receiveStreamUpdate(updatedSource) }
         }
-        .onChange(of: isStreaming) { _, _ in
-            updateStreamingState()
+        .onChange(of: isStreaming) { _, streaming in
+            if streaming {
+                prepareInitialReveal()
+            } else {
+                revealTask?.cancel()
+                revealTask = nil
+            }
         }
         .onChange(of: reduceMotion) { _, _ in
-            updateStreamingState()
+            if isStreaming { updateStreamingState() }
         }
         .onChange(of: streamingModeRaw) { _, _ in
-            prepareInitialReveal()
+            if isStreaming { prepareInitialReveal() }
         }
         .onDisappear {
             revealTask?.cancel()

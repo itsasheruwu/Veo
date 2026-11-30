@@ -104,7 +104,7 @@ When a turn reaches a reported usage limit, Veo can retain the interrupted turn 
 
 - macOS 14 or later
 - A locally installed and authenticated [Codex CLI](https://github.com/openai/codex)
-- Xcode 16 or later when building from source
+- Xcode 26 or later to build with native Liquid Glass controls or package a release. Xcode 16 can build the app with the older system appearance.
 
 ## Install a release
 

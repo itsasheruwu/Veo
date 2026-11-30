@@ -8,6 +8,12 @@ project_root="${script_dir:h}"
 derived_data="${VEO_RELEASE_DERIVED_DATA:-/tmp/veo-release-derived}"
 output_dir="${VEO_RELEASE_OUTPUT_DIR:-${project_root}/dist}"
 
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+if (( ${sdk_version%%.*} < 26 )); then
+  print -u2 "Veo releases require the macOS 26 SDK or newer for native Liquid Glass controls. Selected SDK: $sdk_version"
+  exit 1
+fi
+
 version="$(xcodebuild \
   -project "${project_root}/Veo.xcodeproj" \
   -scheme Veo \
